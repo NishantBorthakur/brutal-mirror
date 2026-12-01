@@ -517,7 +517,11 @@ postgresTest("a failed ledger insert rolls back status and balance changes", asy
       },
       testDb!,
     ),
-    /simulated test ledger failure/,
+    (error: unknown) =>
+      error instanceof Error &&
+      /simulated test ledger failure/.test(
+        `${error.message}\n${String(error.cause)}`,
+      ),
   );
 
   assert.deepEqual(await getState(fixture), {
