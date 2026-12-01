@@ -7,12 +7,6 @@
     "icon": "./assets/images/icon.png",
     "scheme": "brutalmirror",
     "userInterfaceStyle": "dark",
-    "newArchEnabled": false,
-    "splash": {
-      "image": "./assets/images/icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0a0a0a"
-    },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.orami.brutalmirror"
@@ -38,8 +32,17 @@
       ],
       "expo-font",
       "expo-web-browser",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#0a0a0a"
+        }
+      ],
       "./plugins/withAndroidSigning",
-      "./plugins/withRemovePermissions"
+      "./plugins/withRemovePermissions",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,
