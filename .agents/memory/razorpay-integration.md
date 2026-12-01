@@ -27,6 +27,10 @@ Use `WebBrowser.openAuthSessionAsync(checkoutUrl, 'brutalmirror://')` instead of
 - Signature verification: `HMAC-SHA256(key_secret, orderId + "|" + paymentId)` compared with `crypto.timingSafeEqual`
 - User can only verify their own orders (userId ownership check in verify-payment endpoint)
 
+**Why:** The checkout page must work through Expo WebBrowser without a reusable mobile session credential in its URL or HTML. One-use, database-backed capabilities preserve the browser flow while limiting replay and API scope.
+
+**How to apply:** For Razorpay checkout changes, keep session authentication on the mobile API call that creates an order; pass only the order-specific checkout capability to the checkout page, then use its separate verification capability for payment completion. Never store either capability in the sessions table.
+
 ## rawBody for webhook
 `express.json()` in `app.ts` has a `verify` callback that captures `req.rawBody`. The webhook handler at `POST /api/billing/razorpay-webhook` reads `req.rawBody` (typed as `ReqWithRawBody`) for signature verification. Credits are NOT granted from webhook — only from `/verify-payment` (webhook just updates order status).
 
