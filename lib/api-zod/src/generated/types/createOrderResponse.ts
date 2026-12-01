@@ -15,4 +15,5 @@ export interface CreateOrderResponse {
   packId: string;
   credits: number;
   packLabel: string;
+  checkoutToken: string;
 }

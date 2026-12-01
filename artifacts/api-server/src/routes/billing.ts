@@ -3,22 +3,28 @@ import {
   db,
   paymentOrdersTable,
   creditTransactionsTable,
+  checkoutAuthorizationsTable,
 } from "@workspace/db";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, desc } from "drizzle-orm";
 import {
   PACKS,
   getRazorpayInstance,
   isRazorpayConfigured,
-  verifyPaymentSignature,
   verifyWebhookSignature,
   generateCheckoutHtml,
 } from "../lib/razorpay";
-import { getSession } from "../lib/auth";
 import {
   markPaymentOrderFailed,
   settleVerifiedPayment,
   settleWebhookPayment,
 } from "../lib/payment-settlement";
+import {
+  CHECKOUT_AUTH_TTL_MS,
+  consumeCheckoutAuthorization,
+  createCheckoutAuthorizationToken,
+  hashCheckoutAuthorizationToken,
+  isCheckoutAuthorizationToken,
+} from "../lib/checkout-auth";
 
 type ReqWithRawBody = Request & { rawBody?: string };
 
@@ -48,6 +54,7 @@ router.post("/billing/create-order", async (req: Request, res: Response) => {
     return;
   }
 
+  const checkoutToken = createCheckoutAuthorizationToken();
   try {
     const razorpay = getRazorpayInstance();
     const order = await razorpay.orders.create({
@@ -56,17 +63,34 @@ router.post("/billing/create-order", async (req: Request, res: Response) => {
       receipt: `bm_${Date.now()}`,
     });
 
-    await db.insert(paymentOrdersTable).values({
-      userId: req.user.id,
-      razorpayOrderId: order.id,
-      packId: packId!,
-      amountInPaise: pack.amount,
-      currency: "INR",
-      credits: pack.credits,
-      status: "created",
-      metadata: { packLabel: pack.label },
+    await db.transaction(async (tx) => {
+      const [paymentOrder] = await tx
+        .insert(paymentOrdersTable)
+        .values({
+          userId: req.user.id,
+          razorpayOrderId: order.id,
+          packId: packId!,
+          amountInPaise: pack.amount,
+          currency: "INR",
+          credits: pack.credits,
+          status: "created",
+          metadata: { packLabel: pack.label },
+        })
+        .returning({ id: paymentOrdersTable.id });
+
+      if (!paymentOrder) {
+        throw new Error("Failed to persist the Razorpay order.");
+      }
+
+      await tx.insert(checkoutAuthorizationsTable).values({
+        paymentOrderId: paymentOrder.id,
+        userId: req.user.id,
+        checkoutTokenHash: hashCheckoutAuthorizationToken(checkoutToken),
+        checkoutExpiresAt: new Date(Date.now() + CHECKOUT_AUTH_TTL_MS),
+      });
     });
 
+    res.setHeader("Cache-Control", "no-store");
     res.json({
       orderId: order.id,
       amount: pack.amount,
@@ -75,6 +99,7 @@ router.post("/billing/create-order", async (req: Request, res: Response) => {
       packId,
       credits: pack.credits,
       packLabel: pack.label,
+      checkoutToken,
     });
   } catch (err) {
     req.log.error({ err }, "Failed to create Razorpay order");
@@ -84,10 +109,19 @@ router.post("/billing/create-order", async (req: Request, res: Response) => {
 
 // GET /api/billing/checkout — renders HTML checkout page
 router.get("/billing/checkout", async (req: Request, res: Response) => {
-  const { orderId, authToken } = req.query as { orderId?: string; authToken?: string };
+  const { orderId, checkoutToken } = req.query as {
+    orderId?: string;
+    checkoutToken?: string;
+  };
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
 
-  if (!orderId || !authToken) {
-    res.status(400).send("<p>Missing orderId or authToken.</p>");
+  if (!orderId) {
+    res.status(400).send("<p>Missing checkout order.</p>");
+    return;
+  }
+  if (!isCheckoutAuthorizationToken(checkoutToken)) {
+    res.status(401).send("<p>Invalid or expired checkout authorization.</p>");
     return;
   }
   if (!isRazorpayConfigured()) {
@@ -95,31 +129,21 @@ router.get("/billing/checkout", async (req: Request, res: Response) => {
     return;
   }
 
-  const session = await getSession(authToken);
-  if (!session) {
-    res.status(401).send("<p>Invalid or expired session. Please sign in again.</p>");
+  const authorization = await consumeCheckoutAuthorization(
+    orderId,
+    checkoutToken,
+    db,
+  );
+  if (authorization.status !== "authorized") {
+    if (authorization.status === "order_unavailable") {
+      res.status(409).send("<p>This order has already been processed.</p>");
+    } else {
+      res.status(401).send("<p>Invalid, expired, or already used checkout authorization.</p>");
+    }
     return;
   }
 
-  const [order] = await db
-    .select()
-    .from(paymentOrdersTable)
-    .where(
-      and(
-        eq(paymentOrdersTable.razorpayOrderId, orderId),
-        eq(paymentOrdersTable.userId, session.user.id),
-      ),
-    );
-
-  if (!order) {
-    res.status(404).send("<p>Order not found.</p>");
-    return;
-  }
-  if (order.status !== "created") {
-    res.status(409).send("<p>This order has already been processed.</p>");
-    return;
-  }
-
+  const { order, verificationToken } = authorization;
   const html = generateCheckoutHtml({
     keyId: process.env.RAZORPAY_KEY_ID!,
     orderId: order.razorpayOrderId,
@@ -127,7 +151,7 @@ router.get("/billing/checkout", async (req: Request, res: Response) => {
     currency: order.currency,
     packLabel: ((order.metadata as Record<string, unknown>).packLabel as string | undefined) ?? order.packId,
     credits: order.credits,
-    authToken,
+    verificationToken,
     apiBase: getOrigin(req),
   });
 
@@ -136,16 +160,30 @@ router.get("/billing/checkout", async (req: Request, res: Response) => {
 
 // POST /api/billing/verify-payment
 router.post("/billing/verify-payment", async (req: Request, res: Response) => {
-  if (!req.isAuthenticated()) {
-    res.status(401).json({ error: "AUTH_REQUIRED" });
-    return;
-  }
-
-  const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body as {
+  const authenticatedUserId = req.isAuthenticated() ? req.user.id : undefined;
+  const {
+    razorpay_order_id,
+    razorpay_payment_id,
+    razorpay_signature,
+    checkoutVerificationToken,
+  } = req.body as {
     razorpay_order_id?: string;
     razorpay_payment_id?: string;
     razorpay_signature?: string;
+    checkoutVerificationToken?: string;
   };
+
+  if (
+    checkoutVerificationToken !== undefined &&
+    !isCheckoutAuthorizationToken(checkoutVerificationToken)
+  ) {
+    res.status(401).json({ error: "Invalid or expired checkout authorization." });
+    return;
+  }
+  if (!authenticatedUserId && !checkoutVerificationToken) {
+    res.status(401).json({ error: "AUTH_REQUIRED" });
+    return;
+  }
 
   if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
     res.status(400).json({ error: "Missing payment credentials." });
@@ -157,13 +195,18 @@ router.post("/billing/verify-payment", async (req: Request, res: Response) => {
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
       signature: razorpay_signature,
-      expectedUserId: req.user.id,
+      ...(authenticatedUserId ? { expectedUserId: authenticatedUserId } : {}),
+      ...(checkoutVerificationToken ? { checkoutVerificationToken } : {}),
     },
     db,
   );
 
   if (result.status === "invalid_signature") {
     res.status(400).json({ error: "Payment signature verification failed." });
+    return;
+  }
+  if (result.status === "invalid_authorization") {
+    res.status(401).json({ error: "Invalid, expired, or already used checkout authorization." });
     return;
   }
   if (result.status === "order_not_found") {

@@ -273,6 +273,7 @@ paths:
       summary: Verify a Razorpay payment and credit the user
       security:
         - bearerAuth: []
+        - {}
       requestBody:
         required: true
         content:
@@ -542,7 +543,7 @@ components:
           enum: [starter, value, power]
     CreateOrderResponse:
       type: object
-      required: [orderId, amount, currency, keyId, packId, credits, packLabel]
+      required: [orderId, amount, currency, keyId, packId, credits, packLabel, checkoutToken]
       properties:
         orderId:
           type: string
@@ -559,6 +560,9 @@ components:
           type: integer
         packLabel:
           type: string
+        checkoutToken:
+          type: string
+          description: Short-lived, single-use authorization scoped to this checkout order
     VerifyPaymentRequest:
       type: object
       required: [razorpay_order_id, razorpay_payment_id, razorpay_signature]
@@ -569,6 +573,9 @@ components:
           type: string
         razorpay_signature:
           type: string
+        checkoutVerificationToken:
+          type: string
+          description: One-time checkout capability, required when no Bearer session is present
     VerifyPaymentResponse:
       type: object
       required: [success, creditsBalance]

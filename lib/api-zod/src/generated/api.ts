@@ -211,7 +211,8 @@ export const CreateBillingOrderResponse = zod.object({
   "keyId": zod.string(),
   "packId": zod.string(),
   "credits": zod.number().int(),
-  "packLabel": zod.string()
+  "packLabel": zod.string(),
+  "checkoutToken": zod.string().describe('Short-lived, single-use authorization scoped to this checkout order')
 })
 
 
@@ -221,7 +222,8 @@ export const CreateBillingOrderResponse = zod.object({
 export const VerifyBillingPaymentBody = zod.object({
   "razorpay_order_id": zod.string(),
   "razorpay_payment_id": zod.string(),
-  "razorpay_signature": zod.string()
+  "razorpay_signature": zod.string(),
+  "checkoutVerificationToken": zod.string().optional().describe('One-time checkout capability, required when no Bearer session is present')
 })
 
 export const VerifyBillingPaymentResponse = zod.object({

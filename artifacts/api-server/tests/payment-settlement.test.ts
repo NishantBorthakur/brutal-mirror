@@ -5,6 +5,11 @@ import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "@workspace/db/schema";
 import {
+  consumeCheckoutAuthorization,
+  createCheckoutAuthorizationToken,
+  hashCheckoutAuthorizationToken,
+} from "../src/lib/checkout-auth";
+import {
   markPaymentOrderFailed,
   settleVerifiedPayment,
   settleWebhookPayment,
@@ -86,6 +91,45 @@ async function getState(fixture: Fixture) {
   };
 }
 
+async function createCheckoutToken(
+  fixture: Fixture,
+  expiresAt = new Date(Date.now() + 10 * 60 * 1000),
+): Promise<string> {
+  assert.ok(testPool);
+  const { rows } = await testPool.query<{ id: string }>(
+    "SELECT id FROM payment_orders WHERE razorpay_order_id = $1",
+    [fixture.orderId],
+  );
+  assert.ok(rows[0]);
+
+  const checkoutToken = createCheckoutAuthorizationToken();
+  await testPool.query(
+    "INSERT INTO checkout_authorizations (payment_order_id, user_id, checkout_token_hash, checkout_expires_at) VALUES ($1, $2, $3, $4)",
+    [
+      rows[0].id,
+      fixture.userId,
+      hashCheckoutAuthorizationToken(checkoutToken),
+      expiresAt,
+    ],
+  );
+  return checkoutToken;
+}
+
+async function createVerificationToken(fixture: Fixture): Promise<string> {
+  assert.ok(testDb);
+  const checkoutToken = await createCheckoutToken(fixture);
+  const authorization = await consumeCheckoutAuthorization(
+    fixture.orderId,
+    checkoutToken,
+    testDb,
+  );
+  assert.equal(authorization.status, "authorized");
+  if (authorization.status !== "authorized") {
+    throw new Error("Expected checkout authorization to be accepted.");
+  }
+  return authorization.verificationToken;
+}
+
 async function setupPostgresTestSchema() {
   if (!adminPool || !testPool) return;
 
@@ -107,6 +151,30 @@ async function setupPostgresTestSchema() {
       created_at timestamptz NOT NULL DEFAULT now(),
       paid_at timestamptz,
       updated_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE checkout_authorizations (
+      id varchar PRIMARY KEY DEFAULT gen_random_uuid()::text,
+      payment_order_id varchar UNIQUE NOT NULL REFERENCES payment_orders(id) ON DELETE CASCADE,
+      user_id varchar NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      checkout_token_hash varchar UNIQUE NOT NULL,
+      checkout_expires_at timestamptz NOT NULL,
+      checkout_consumed_at timestamptz,
+      verification_token_hash varchar UNIQUE,
+      verification_expires_at timestamptz,
+      verification_consumed_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE checkout_authorizations (
+      id varchar PRIMARY KEY DEFAULT gen_random_uuid()::text,
+      payment_order_id varchar UNIQUE NOT NULL REFERENCES payment_orders(id) ON DELETE CASCADE,
+      user_id varchar NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      checkout_token_hash varchar UNIQUE NOT NULL,
+      checkout_expires_at timestamptz NOT NULL,
+      checkout_consumed_at timestamptz,
+      verification_token_hash varchar UNIQUE,
+      verification_expires_at timestamptz,
+      verification_consumed_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE TABLE user_credits (
       user_id varchar PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -316,6 +384,96 @@ postgresTest("concurrent verification and webhook delivery share one credit clai
   assert.equal(
     [verification, webhook].filter((result) => result.status === "already_settled")
       .length,
+    1,
+  );
+  assert.equal((await getState(fixture)).balance, 55);
+  assert.equal((await getState(fixture)).purchaseCount, 1);
+});
+
+postgresTest("checkout authorization is order-scoped, expires, and is single-use", async () => {
+  const fixture = await createFixture();
+  const checkoutToken = await createCheckoutToken(fixture);
+  const otherOrder = await createFixture();
+
+  assert.deepEqual(
+    await consumeCheckoutAuthorization(otherOrder.orderId, checkoutToken, testDb!),
+    { status: "invalid" },
+  );
+
+  const firstUse = await consumeCheckoutAuthorization(
+    fixture.orderId,
+    checkoutToken,
+    testDb!,
+  );
+  assert.equal(firstUse.status, "authorized");
+  assert.deepEqual(
+    await consumeCheckoutAuthorization(fixture.orderId, checkoutToken, testDb!),
+    { status: "invalid" },
+  );
+
+  const expiredFixture = await createFixture();
+  const expiredToken = await createCheckoutToken(
+    expiredFixture,
+    new Date(Date.now() - 60_000),
+  );
+  assert.deepEqual(
+    await consumeCheckoutAuthorization(
+      expiredFixture.orderId,
+      expiredToken,
+      testDb!,
+    ),
+    { status: "invalid" },
+  );
+});
+
+postgresTest("checkout verification is single-use and settles through the idempotent path", async () => {
+  const fixture = await createFixture();
+  const verificationToken = await createVerificationToken(fixture);
+  const paymentId = "payment_checkout_token";
+  const input = {
+    orderId: fixture.orderId,
+    paymentId,
+    signature: signature(fixture.orderId, paymentId),
+    checkoutVerificationToken: verificationToken,
+  };
+
+  const invalidSignature = await settleVerifiedPayment(
+    { ...input, signature: "invalid" },
+    testDb!,
+  );
+  assert.deepEqual(invalidSignature, { status: "invalid_signature" });
+
+  const settled = await settleVerifiedPayment(input, testDb!);
+  assert.deepEqual(settled, { status: "settled", creditsBalance: 55 });
+  assert.deepEqual(await settleVerifiedPayment(input, testDb!), {
+    status: "invalid_authorization",
+  });
+  assert.deepEqual(await getState(fixture), {
+    status: "verified",
+    paymentId,
+    balance: 55,
+    purchaseCount: 1,
+  });
+});
+
+postgresTest("concurrent checkout verification cannot settle an order twice", async () => {
+  const fixture = await createFixture();
+  const verificationToken = await createVerificationToken(fixture);
+  const paymentId = "payment_checkout_concurrent";
+  const input = {
+    orderId: fixture.orderId,
+    paymentId,
+    signature: signature(fixture.orderId, paymentId),
+    checkoutVerificationToken: verificationToken,
+  };
+  const results = await Promise.all([
+    settleVerifiedPayment(input, testDb!),
+    settleVerifiedPayment(input, testDb!),
+  ]);
+
+  assert.equal(results.filter((result) => result.status === "settled").length, 1);
+  assert.equal(
+    results.filter((result) => result.status === "invalid_authorization").length,
     1,
   );
   assert.equal((await getState(fixture)).balance, 55);
