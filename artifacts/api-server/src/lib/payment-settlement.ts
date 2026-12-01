@@ -6,6 +6,7 @@ import {
   userCreditsTable,
 } from "@workspace/db";
 import { PACKS, verifyPaymentSignature } from "./razorpay";
+import { claimPaymentVerificationAuthorization } from "./checkout-auth";
 
 type PaymentDatabase = typeof db;
 
@@ -16,6 +17,7 @@ export interface PaymentSettlementInput {
   orderId: string;
   paymentId: string;
   expectedUserId?: string;
+  checkoutVerificationToken?: string;
   checkoutSignature?: string;
   amount?: number;
   currency?: string;
@@ -23,7 +25,14 @@ export interface PaymentSettlementInput {
 
 export type PaymentSettlementResult =
   | { status: "settled" | "already_settled"; creditsBalance: number }
-  | { status: "invalid_signature" | "order_not_found" | "payment_mismatch" | "invalid_order" }
+  | {
+      status:
+        | "invalid_signature"
+        | "invalid_authorization"
+        | "order_not_found"
+        | "payment_mismatch"
+        | "invalid_order";
+    }
   | { status: "not_owned" }
   | { status: "not_settleable"; orderStatus: string };
 
@@ -58,6 +67,16 @@ async function settleCapturedPayment(
       (input.currency !== undefined && input.currency !== order.currency)
     ) {
       return { status: "invalid_order" };
+    }
+
+    if (input.checkoutVerificationToken) {
+      const authorized = await claimPaymentVerificationAuthorization(
+        tx,
+        order.id,
+        order.userId,
+        input.checkoutVerificationToken,
+      );
+      if (!authorized) return { status: "invalid_authorization" };
     }
 
     if ((FINAL_STATUSES as readonly string[]).includes(order.status)) {
@@ -169,9 +188,13 @@ async function settleCapturedPayment(
 }
 
 export async function settleVerifiedPayment(
-  input: PaymentSettlementInput & { signature: string; expectedUserId: string },
+  input: PaymentSettlementInput & { signature: string },
   database: PaymentDatabase,
 ): Promise<PaymentSettlementResult> {
+  if (!input.expectedUserId && !input.checkoutVerificationToken) {
+    return { status: "invalid_authorization" };
+  }
+
   if (!verifyPaymentSignature(input.orderId, input.paymentId, input.signature)) {
     return { status: "invalid_signature" };
   }
