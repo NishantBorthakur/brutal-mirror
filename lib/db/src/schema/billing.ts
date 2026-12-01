@@ -38,17 +38,31 @@ export const checkoutAuthorizationsTable = pgTable(
       .notNull()
       .references(() => usersTable.id, { onDelete: "cascade" }),
     checkoutTokenHash: varchar("checkout_token_hash").notNull().unique(),
-    checkoutExpiresAt: timestamp("checkout_expires_at", { withTimezone: true }).notNull(),
-    checkoutConsumedAt: timestamp("checkout_consumed_at", { withTimezone: true }),
+    checkoutExpiresAt: timestamp("checkout_expires_at", {
+      withTimezone: true,
+    }).notNull(),
+    checkoutConsumedAt: timestamp("checkout_consumed_at", {
+      withTimezone: true,
+    }),
     verificationTokenHash: varchar("verification_token_hash").unique(),
-    verificationExpiresAt: timestamp("verification_expires_at", { withTimezone: true }),
-    verificationConsumedAt: timestamp("verification_consumed_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    verificationExpiresAt: timestamp("verification_expires_at", {
+      withTimezone: true,
+    }),
+    verificationConsumedAt: timestamp("verification_consumed_at", {
+      withTimezone: true,
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (table) => [
     index("idx_checkout_authorizations_user_id").on(table.userId),
-    index("idx_checkout_authorizations_checkout_expiry").on(table.checkoutExpiresAt),
-    index("idx_checkout_authorizations_verification_expiry").on(table.verificationExpiresAt),
+    index("idx_checkout_authorizations_checkout_expiry").on(
+      table.checkoutExpiresAt,
+    ),
+    index("idx_checkout_authorizations_verification_expiry").on(
+      table.verificationExpiresAt,
+    ),
   ],
 );
 

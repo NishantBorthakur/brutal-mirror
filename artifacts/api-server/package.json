@@ -8,6 +8,8 @@
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:roast": "tsx --test tests/roast-response.test.ts",
+    "test:payments": "tsx --test tests/payment-settlement.test.ts",
     "test:checkout-auth": "tsx --test tests/checkout-auth.test.ts"
   },
   "dependencies": {

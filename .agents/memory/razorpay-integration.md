@@ -4,25 +4,25 @@ description: How Razorpay payments work in Brutal Mirror (Expo + Express), why n
 ---
 
 ## The rule
-Use `WebBrowser.openAuthSessionAsync(checkoutUrl, 'brutalmirror://')` instead of `react-native-razorpay` native SDK. Expo managed workflow can't use native modules in Expo Go.
+Use `WebBrowser.openAuthSessionAsync(checkoutUrl, 'brutalmirror://')` instead of `react-native-razorpay` native SDK. Expo managed workflow can't use native modules in Expo Go. Never put a reusable session token in the checkout URL; use a short-lived, order-specific, single-use checkout authorization instead.
 
-**Why:** `react-native-razorpay` requires native linking; Expo managed workflow doesn't support it without a development build. The WebBrowser approach works in Expo Go and is equally secure.
+**Why:** `react-native-razorpay` requires native linking; Expo managed workflow doesn't support it without a development build. The hosted WebBrowser flow is compatible, but a reusable bearer token in a URL can leak through browser history, logs, and referrers.
 
-**How to apply:** Any time the user wants native payment SDKs (Razorpay, Stripe), default to the WebBrowser checkout page approach. The backend serves an HTML page with the SDK's checkout.js that auto-opens, then redirects to the `brutalmirror://` scheme on completion.
+**How to apply:** Keep the hosted WebBrowser checkout page and `brutalmirror://` completion redirect. Pass only a short-lived, order-bound, single-use authorization to checkout, and ensure it cannot authenticate unrelated API requests.
 
 ## Payment flow
 1. Mobile: `POST /api/billing/create-order` (Bearer token) → `{ orderId, amount, currency, keyId, packId, credits, packLabel }`
-2. Mobile: the authenticated order response also returns a short-lived, one-use `checkoutToken`; assemble `${apiBase}/api/billing/checkout?orderId=XXX&checkoutToken=YYY`
+2. Mobile: Use an order-specific, short-lived, single-use checkout authorization; never put the reusable session token in the URL.
 3. Mobile: `WebBrowser.openAuthSessionAsync(checkoutUrl, 'brutalmirror://')` 
-4. Backend: atomically consumes the checkout token for its matching order and renders HTML with Razorpay checkout.js plus a separate one-use verification token
-5. HTML: auto-opens Razorpay, on success calls `POST /api/billing/verify-payment` with the verification token in the JSON body, not a session Bearer token
+4. Backend: validates the scoped checkout authorization and order ownership, renders HTML with Razorpay checkout.js
+5. HTML: auto-opens Razorpay and completes payment verification without granting the checkout authorization access to other authenticated APIs
 6. Backend: verifies HMAC-SHA256 signature, adds credits in a DB transaction
 7. HTML: redirects to `brutalmirror://payment/success?credits=XX&balance=YY`
 8. Mobile: detects redirect, updates credits via `updateCreditsBalance(newBalance)`, shows toast
 
 ## Security decisions
 - Pack prices/credits defined server-side only (`src/lib/razorpay.ts` PACKS config), never trust frontend
-- Never place a reusable session token in the checkout URL or checkout HTML. Checkout capabilities are high-entropy, order-scoped, short-lived, stored as hashes, and atomically consumed only by their designated billing endpoints.
+- Reusable session tokens in checkout URLs are unsafe and must be replaced by a scoped, single-use authorization
 - Idempotency: if same razorpay_order_id already `verified`, return current balance without re-adding credits
 - Signature verification: `HMAC-SHA256(key_secret, orderId + "|" + paymentId)` compared with `crypto.timingSafeEqual`
 - User can only verify their own orders (userId ownership check in verify-payment endpoint)
