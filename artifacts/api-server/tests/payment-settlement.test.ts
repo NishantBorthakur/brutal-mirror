@@ -164,18 +164,6 @@ async function setupPostgresTestSchema() {
       verification_consumed_at timestamptz,
       created_at timestamptz NOT NULL DEFAULT now()
     );
-    CREATE TABLE checkout_authorizations (
-      id varchar PRIMARY KEY DEFAULT gen_random_uuid()::text,
-      payment_order_id varchar UNIQUE NOT NULL REFERENCES payment_orders(id) ON DELETE CASCADE,
-      user_id varchar NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      checkout_token_hash varchar UNIQUE NOT NULL,
-      checkout_expires_at timestamptz NOT NULL,
-      checkout_consumed_at timestamptz,
-      verification_token_hash varchar UNIQUE,
-      verification_expires_at timestamptz,
-      verification_consumed_at timestamptz,
-      created_at timestamptz NOT NULL DEFAULT now()
-    );
     CREATE TABLE user_credits (
       user_id varchar PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       balance integer NOT NULL DEFAULT 5,
