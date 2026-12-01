@@ -303,7 +303,7 @@ const styles = StyleSheet.create({
     paddingTop: 30,
     gap: 14,
   },
-  heroBg: { ...StyleSheet.absoluteFillObject, borderRadius: 20 },
+  heroBg: { ...StyleSheet.absoluteFill, borderRadius: 20 },
   heroGlow: {
     position: "absolute",
     top: -30,

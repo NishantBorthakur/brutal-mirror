@@ -21,6 +21,7 @@ const TABS = [
 function CustomTabBar({ state, navigation }: { state: any; navigation: any }) {
   const insets = useSafeAreaInsets();
   const bottomPad = Platform.OS === "web" ? 0 : insets.bottom;
+  const activeRouteName = state.routes[state.index]?.name;
 
   return (
     <View
@@ -29,21 +30,29 @@ function CustomTabBar({ state, navigation }: { state: any; navigation: any }) {
         { paddingBottom: bottomPad, height: TAB_BAR_HEIGHT + bottomPad },
       ]}
     >
-      {TABS.map((tab, index) => {
-        const isActive = state.index === index;
+      {state.routeNames.map((routeName: string) => {
+        const tab = TABS.find((candidate) => candidate.name === routeName);
+        if (!tab) return null;
+
+        const route = state.routes.find(
+          (candidate: { name: string }) => candidate.name === routeName,
+        );
+        const isActive = activeRouteName === routeName;
         const color = isActive ? "#8b5cf6" : "#6b7280";
         return (
           <TouchableOpacity
-            key={tab.name}
+            key={routeName}
             style={styles.tabItem}
             onPress={() => {
-              const event = navigation.emit({
-                type: "tabPress",
-                target: state.routes[index]?.key,
-                canPreventDefault: true,
-              });
-              if (!isActive && !event.defaultPrevented) {
-                navigation.navigate(tab.name);
+              const event = route
+                ? navigation.emit({
+                    type: "tabPress",
+                    target: route.key,
+                    canPreventDefault: true,
+                  })
+                : undefined;
+              if (!isActive && !event?.defaultPrevented) {
+                navigation.navigate(routeName);
               }
             }}
             activeOpacity={0.7}

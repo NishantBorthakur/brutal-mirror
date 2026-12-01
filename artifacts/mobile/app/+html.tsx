@@ -1,10 +1,16 @@
-import { ScrollViewStyleReset } from "expo-router/html";
+import {
+  ScrollViewStyleReset,
+  useServerDocumentContext,
+} from "expo-router/html";
 import React from "react";
 import { type PropsWithChildren } from "react";
 
 export default function Root({ children }: PropsWithChildren) {
+  const { htmlAttributes, bodyAttributes, headNodes, bodyNodes } =
+    useServerDocumentContext();
+
   return (
-    <html lang="en" style={{ colorScheme: "dark" }}>
+    <html {...htmlAttributes} lang="en" style={{ colorScheme: "dark" }}>
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
@@ -29,7 +35,7 @@ export default function Root({ children }: PropsWithChildren) {
           property="og:description"
           content="Paste your startup idea, bio, dating profile, or resume. Get a savage AI critique, a 6-metric score report, and a fully rewritten improved version — in seconds."
         />
-        <meta property="og:image" content="/assets/images/icon.png" />
+        <meta property="og:image" content="/assets/images/icon-square.png" />
         <meta property="og:site_name" content="Brutal Mirror" />
 
         {/* ── Twitter Card ── */}
@@ -39,7 +45,7 @@ export default function Root({ children }: PropsWithChildren) {
           name="twitter:description"
           content="AI that roasts your ideas and rebuilds them better. Try it free."
         />
-        <meta name="twitter:image" content="/assets/images/icon.png" />
+        <meta name="twitter:image" content="/assets/images/icon-square.png" />
 
         {/* ── Robots ── */}
         <meta name="robots" content="index, follow" />
@@ -71,8 +77,12 @@ export default function Root({ children }: PropsWithChildren) {
             `,
           }}
         />
+        {headNodes}
       </head>
-      <body>{children}</body>
+      <body {...bodyAttributes}>
+        {children}
+        {bodyNodes}
+      </body>
     </html>
   );
 }
