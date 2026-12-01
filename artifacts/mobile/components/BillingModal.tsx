@@ -1,4 +1,5 @@
 import { Feather } from "@expo/vector-icons";
+import * as Linking from "expo-linking";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import { LinearGradient } from "expo-linear-gradient";
@@ -92,15 +93,22 @@ export function BillingModal({ visible, onClose, onSuccess }: Props) {
       if (!order.checkoutToken) {
         throw new Error("Checkout authorization was not returned.");
       }
-      const checkoutUrl = `${apiBase}/api/billing/checkout?orderId=${encodeURIComponent(order.orderId)}&checkoutToken=${encodeURIComponent(order.checkoutToken)}`;
+      const returnUrl = Linking.createURL("/");
+      const checkoutParams = new URLSearchParams({
+        orderId: order.orderId,
+        checkoutToken: order.checkoutToken,
+        returnUrl,
+      });
+      const checkoutUrl = `${apiBase}/api/billing/checkout?${checkoutParams.toString()}`;
 
-      const result = await WebBrowser.openAuthSessionAsync(checkoutUrl, "brutalmirror://");
+      const result = await WebBrowser.openAuthSessionAsync(checkoutUrl, returnUrl);
 
       if (result.type === "success") {
         const url = result.url;
-        if (url.includes("brutalmirror://payment/success")) {
-          const paramStr = url.split("?")[1] ?? "";
-          const params = new URLSearchParams(paramStr);
+        const callback = new URL(url);
+        const params = callback.searchParams;
+        const status = params.get("status");
+        if (status === "success" || url.includes("brutalmirror://payment/success")) {
           const creditsAdded = parseInt(params.get("credits") ?? "0", 10);
           const newBalance = parseInt(params.get("balance") ?? "0", 10);
           if (newBalance > 0 || creditsAdded > 0) {
@@ -109,9 +117,9 @@ export function BillingModal({ visible, onClose, onSuccess }: Props) {
           showToast(`${creditsAdded} credits added! ⚡`);
           onSuccess?.();
           onClose();
-        } else if (url.includes("payment/failed")) {
+        } else if (status === "failed" || url.includes("payment/failed")) {
           showToast("Payment failed. No credits were added.", "error");
-        } else if (url.includes("payment/cancelled")) {
+        } else if (status === "cancelled" || url.includes("payment/cancelled")) {
           showToast("Payment cancelled.", "info");
         }
       }

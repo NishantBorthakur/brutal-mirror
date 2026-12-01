@@ -25,6 +25,7 @@ import {
   hashCheckoutAuthorizationToken,
   isCheckoutAuthorizationToken,
 } from "../lib/checkout-auth";
+import { validateCheckoutReturnUrl } from "../lib/checkout-return-url";
 
 type ReqWithRawBody = Request & { rawBody?: string };
 
@@ -34,6 +35,29 @@ function getOrigin(req: Request): string {
   const proto = req.headers["x-forwarded-proto"] ?? "https";
   const host = req.headers["x-forwarded-host"] ?? req.headers["host"] ?? "localhost";
   return `${proto}://${host}`;
+}
+
+function getAllowedExpoReturnHosts(req: Request): Set<string> {
+  const candidates = [
+    getOrigin(req),
+    process.env.REPLIT_EXPO_DEV_DOMAIN,
+    process.env.REPLIT_DEV_DOMAIN,
+    process.env.EXPO_PUBLIC_DOMAIN,
+  ];
+  const hosts = candidates.flatMap((candidate) => {
+    if (!candidate) return [];
+    try {
+      const url = new URL(
+        /^[a-z][a-z\d+.-]*:\/\//i.test(candidate)
+          ? candidate
+          : `https://${candidate}`,
+      );
+      return [url.host.toLowerCase()];
+    } catch {
+      return [];
+    }
+  });
+  return new Set(hosts);
 }
 
 // POST /api/billing/create-order
@@ -120,6 +144,15 @@ router.get("/billing/checkout", async (req: Request, res: Response) => {
     res.status(400).send("<p>Missing checkout order.</p>");
     return;
   }
+  const rawReturnUrl = req.query.returnUrl;
+  const returnUrl = validateCheckoutReturnUrl(rawReturnUrl, {
+    appOrigin: getOrigin(req),
+    allowedExpoHosts: getAllowedExpoReturnHosts(req),
+  });
+  if (rawReturnUrl !== undefined && !returnUrl) {
+    res.status(400).send("<p>Invalid checkout return URL.</p>");
+    return;
+  }
   if (!isCheckoutAuthorizationToken(checkoutToken)) {
     res.status(401).send("<p>Invalid or expired checkout authorization.</p>");
     return;
@@ -153,6 +186,7 @@ router.get("/billing/checkout", async (req: Request, res: Response) => {
     credits: order.credits,
     verificationToken,
     apiBase: getOrigin(req),
+    returnUrl,
   });
 
   res.setHeader("Content-Type", "text/html; charset=utf-8").send(html);

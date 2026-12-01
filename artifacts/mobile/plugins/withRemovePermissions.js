@@ -1,4 +1,4 @@
-const { withAndroidManifest } = require("@expo/config-plugins");
+const { withAndroidManifest } = require("expo/config-plugins");
 
 // Permissions that must never appear in the release build.
 // SYSTEM_ALERT_WINDOW — React Native debug overlay (release builds don't need it)

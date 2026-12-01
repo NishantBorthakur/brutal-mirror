@@ -66,6 +66,7 @@ export function generateCheckoutHtml(opts: {
   credits: number;
   verificationToken: string;
   apiBase: string;
+  returnUrl?: string;
 }): string {
   const {
     keyId,
@@ -76,6 +77,7 @@ export function generateCheckoutHtml(opts: {
     credits,
     verificationToken,
     apiBase,
+    returnUrl,
   } = opts;
   const escaped = (s: string | number) =>
     String(s).replace(/[<>&"'`]/g, (c) =>
@@ -127,9 +129,30 @@ export function generateCheckoutHtml(opts: {
   <p class="trust">🔒 Secure payments powered by Razorpay</p>
 <script>
   var verificationDone = false;
+  var returnUrlBase = ${JSON.stringify(returnUrl ?? "")};
 
   function redirectTo(url) {
     window.location.href = url;
+  }
+
+  function redirectToStatus(status, params) {
+    if (returnUrlBase) {
+      var target = new URL(returnUrlBase);
+      target.searchParams.set("status", status);
+      Object.keys(params || {}).forEach(function(key) {
+        target.searchParams.set(key, String(params[key]));
+      });
+      redirectTo(target.toString());
+      return;
+    }
+
+    var query = new URLSearchParams();
+    Object.keys(params || {}).forEach(function(key) {
+      query.set(key, String(params[key]));
+    });
+    var legacyUrl = "brutalmirror://payment/" + status;
+    var queryString = query.toString();
+    redirectTo(legacyUrl + (queryString ? "?" + queryString : ""));
   }
 
   var options = {
@@ -158,13 +181,16 @@ export function generateCheckoutHtml(opts: {
       .then(function(r) { return r.json(); })
       .then(function(data) {
         if (data && data.creditsBalance !== undefined) {
-          redirectTo("brutalmirror://payment/success?credits=${Number(credits)}&balance=" + data.creditsBalance);
+          redirectToStatus("success", {
+            credits: ${Number(credits)},
+            balance: data.creditsBalance
+          });
         } else {
-          redirectTo("brutalmirror://payment/failed?reason=verify_error");
+          redirectToStatus("failed", { reason: "verify_error" });
         }
       })
       .catch(function() {
-        redirectTo("brutalmirror://payment/failed?reason=network");
+        redirectToStatus("failed", { reason: "network" });
       });
     },
     prefill: {},
@@ -172,7 +198,7 @@ export function generateCheckoutHtml(opts: {
     modal: {
       ondismiss: function() {
         if (!verificationDone) {
-          redirectTo("brutalmirror://payment/cancelled");
+          redirectToStatus("cancelled", {});
         }
       }
     }
@@ -182,7 +208,7 @@ export function generateCheckoutHtml(opts: {
     var rzp = new Razorpay(options);
     rzp.on("payment.failed", function() {
       verificationDone = true;
-      redirectTo("brutalmirror://payment/failed?reason=payment_failed");
+      redirectToStatus("failed", { reason: "payment_failed" });
     });
     rzp.open();
   } catch(e) {

@@ -16,6 +16,7 @@ import {
   hashCheckoutAuthorizationToken,
   isCheckoutAuthorizationToken,
 } from "../src/lib/checkout-auth";
+import { validateCheckoutReturnUrl } from "../src/lib/checkout-return-url";
 import { generateCheckoutHtml } from "../src/lib/razorpay";
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -151,6 +152,73 @@ test("checkout HTML uses only the scoped verification token, not a bearer sessio
   assert.match(html, /checkoutVerificationToken/);
   assert.doesNotMatch(html, /Authorization["']?\s*:/);
   assert.doesNotMatch(html, /Bearer\s/);
+});
+
+test("checkout HTML returns to Expo Go while retaining the legacy native callback", () => {
+  const html = generateCheckoutHtml({
+    keyId: "rzp_test_public_key",
+    orderId: "order_test_2",
+    amount: 4900,
+    currency: "INR",
+    packLabel: "Starter Pack",
+    credits: 20,
+    verificationToken: "B".repeat(43),
+    apiBase: "https://api.example.test",
+    returnUrl: "exps://expo.replit.dev/--/",
+  });
+
+  assert.ok(html.includes('var returnUrlBase = "exps://expo.replit.dev/--/";'));
+  assert.match(html, /redirectToStatus\("success"/);
+  assert.match(html, /redirectToStatus\("failed"/);
+  assert.match(html, /redirectToStatus\("cancelled"/);
+
+  const legacyHtml = generateCheckoutHtml({
+    keyId: "rzp_test_public_key",
+    orderId: "order_test_3",
+    amount: 4900,
+    currency: "INR",
+    packLabel: "Starter Pack",
+    credits: 20,
+    verificationToken: "C".repeat(43),
+    apiBase: "https://api.example.test",
+  });
+  assert.match(legacyHtml, /brutalmirror:\/\/payment\/" \+ status/);
+});
+
+test("checkout return URLs allow only app, Expo Go, and same-origin web roots", () => {
+  const options = {
+    appOrigin: "https://app.example.test",
+    allowedExpoHosts: new Set(["expo.replit.dev", "expo.replit.dev:8081"]),
+  };
+
+  assert.equal(
+    validateCheckoutReturnUrl("brutalmirror:///", options),
+    "brutalmirror:///",
+  );
+  assert.equal(
+    validateCheckoutReturnUrl("exps://expo.replit.dev/--/", options),
+    "exps://expo.replit.dev/--/",
+  );
+  assert.equal(
+    validateCheckoutReturnUrl("exp://expo.replit.dev:8081/--/", options),
+    "exp://expo.replit.dev:8081/--/",
+  );
+  assert.equal(
+    validateCheckoutReturnUrl("https://app.example.test/", options),
+    "https://app.example.test/",
+  );
+
+  for (const value of [
+    "https://attacker.example/",
+    "exps://attacker.replit.dev/--/",
+    "brutalmirror://attacker/",
+    "exp://expo.replit.dev/--/payment/success",
+    "javascript:alert(1)",
+    "https://app.example.test/#fragment",
+    `https://app.example.test/${"a".repeat(2048)}`,
+  ]) {
+    assert.equal(validateCheckoutReturnUrl(value, options), undefined, value);
+  }
 });
 
 postgresTest("invalid and expired checkout authorizations are rejected without consumption", async () => {

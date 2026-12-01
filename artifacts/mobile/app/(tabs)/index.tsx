@@ -9,6 +9,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  type ScrollViewInstance,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -32,7 +33,7 @@ export default function HomeScreen() {
   const { currentResult, currentMeta, clearResult, generateRoast, isLoading, error } = useRoast();
   const { isAuthenticated, credits, authLoading } = useAuth();
 
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance | null>(null);
   const resultYRef = useRef<number>(0);
   const formRef = useRef<RoastFormHandle>(null);
 

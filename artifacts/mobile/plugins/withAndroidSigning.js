@@ -1,4 +1,4 @@
-const { withAppBuildGradle } = require("@expo/config-plugins");
+const { withAppBuildGradle } = require("expo/config-plugins");
 
 const KEYSTORE_LOADER = `def keystoreProperties = new Properties()
 def keystorePropertiesFile = rootProject.file('keystore.properties')

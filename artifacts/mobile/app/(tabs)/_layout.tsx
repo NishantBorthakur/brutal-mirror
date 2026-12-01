@@ -1,5 +1,5 @@
 import { Feather } from "@expo/vector-icons";
-import { Tabs } from "expo-router";
+import { Tabs, useRouter } from "expo-router";
 import React from "react";
 import {
   Platform,
@@ -13,15 +13,28 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 const TAB_BAR_HEIGHT = 58;
 
 const TABS = [
-  { name: "index", label: "Roast", icon: "zap" },
-  { name: "vault", label: "Vault", icon: "archive" },
-  { name: "settings", label: "Settings", icon: "settings" },
+  { name: "index", label: "Roast", icon: "zap", href: "/" },
+  { name: "vault", label: "Vault", icon: "archive", href: "/vault" },
+  { name: "settings", label: "Settings", icon: "settings", href: "/settings" },
 ] as const;
 
-function CustomTabBar({ state, navigation }: { state: any; navigation: any }) {
+type CustomTabBarProps = Parameters<
+  NonNullable<React.ComponentProps<typeof Tabs>["tabBar"]>
+>[0];
+
+function CustomTabBar({
+  state,
+  emitter,
+  navigateToTab,
+}: CustomTabBarProps) {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const bottomPad = Platform.OS === "web" ? 0 : insets.bottom;
   const activeRouteName = state.routes[state.index]?.name;
+  const routeNames: string[] =
+    "routeNames" in state && Array.isArray(state.routeNames)
+      ? state.routeNames
+      : TABS.map((tab) => tab.name);
 
   return (
     <View
@@ -30,7 +43,7 @@ function CustomTabBar({ state, navigation }: { state: any; navigation: any }) {
         { paddingBottom: bottomPad, height: TAB_BAR_HEIGHT + bottomPad },
       ]}
     >
-      {state.routeNames.map((routeName: string) => {
+      {routeNames.map((routeName) => {
         const tab = TABS.find((candidate) => candidate.name === routeName);
         if (!tab) return null;
 
@@ -45,14 +58,18 @@ function CustomTabBar({ state, navigation }: { state: any; navigation: any }) {
             style={styles.tabItem}
             onPress={() => {
               const event = route
-                ? navigation.emit({
+                ? emitter.emit({
                     type: "tabPress",
                     target: route.key,
                     canPreventDefault: true,
                   })
                 : undefined;
               if (!isActive && !event?.defaultPrevented) {
-                navigation.navigate(routeName);
+                if (route) {
+                  navigateToTab(route.key);
+                } else {
+                  router.navigate(tab.href);
+                }
               }
             }}
             activeOpacity={0.7}
